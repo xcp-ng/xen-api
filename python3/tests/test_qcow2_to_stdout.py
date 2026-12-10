@@ -157,5 +157,51 @@ class TestQemuImgMapRanges(Qcow2ToStdoutTestCase):
         self.assert_clusters(clusters, [2, 3], data)
 
 
+class TestInterval(unittest.TestCase):
+    """A cluster found in an Interval must be removed from it"""
+
+    def test_remove_from_the_middle(self):
+        intervals = qcow2_to_stdout.Interval([[0, 4]])
+        self.assertIn(2, intervals)
+        self.assertEqual(list(intervals), [[0, 1], [3, 4]])
+        # Already removed
+        self.assertNotIn(2, intervals)
+
+    def test_remove_from_the_edges(self):
+        intervals = qcow2_to_stdout.Interval([[0, 4], [6, 6]])
+        self.assertIn(0, intervals)
+        self.assertIn(4, intervals)
+        self.assertIn(6, intervals)
+        self.assertEqual(list(intervals), [[1, 3]])
+
+    def test_not_contained(self):
+        intervals = qcow2_to_stdout.Interval([[2, 3], [6, 8]])
+        for cluster in (0, 4, 5, 9):
+            self.assertNotIn(cluster, intervals)
+        self.assertEqual(list(intervals), [[2, 3], [6, 8]])
+
+
+class TestDiffExport(Qcow2ToStdoutTestCase):
+    """With --diff only the clusters that differ are exported"""
+
+    def test_unchanged_cluster_in_the_middle(self):
+        # The diff file has data in clusters 0-4, the input only in
+        # cluster 2, with the same content. Looking up cluster 2 splits
+        # the interval [0, 4] of the diff file: it used to stay in it,
+        # and was then exported with the clusters missing from the input.
+        size = 5 * CLUSTER_SIZE
+        diff_data = b"\x11" * size
+        data = bytes(2 * CLUSTER_SIZE) + b"\x11" * CLUSTER_SIZE + bytes(2 * CLUSTER_SIZE)
+        input_map = [map_entry(0, 2 * CLUSTER_SIZE, False),
+                     map_entry(2 * CLUSTER_SIZE, CLUSTER_SIZE, True),
+                     map_entry(3 * CLUSTER_SIZE, 2 * CLUSTER_SIZE, False)]
+        diff_map = [map_entry(0, size, True)]
+        info = {"virtual-size": size, "cluster-size": CLUSTER_SIZE}
+
+        clusters = self.export(data, input_map, info, diff_data, diff_map, info)
+        # Clusters 0, 1, 3 and 4 are now zero, cluster 2 is unchanged
+        self.assert_clusters(clusters, [0, 1, 3, 4], data)
+
+
 if __name__ == "__main__":
     unittest.main()
