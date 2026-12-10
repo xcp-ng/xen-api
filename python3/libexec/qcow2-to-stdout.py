@@ -134,7 +134,7 @@ class Interval:
                 else:
                     # Split the original interval into two
                     left = current[0]
-                    right = cluster
+                    right = cluster - 1
                     self.intervals.insert(mid+1, [cluster+1, current[1]])
 
                 self.intervals[mid] = [left, right]
