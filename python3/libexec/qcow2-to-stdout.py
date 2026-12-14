@@ -258,6 +258,9 @@ def write_qcow2_content(input_file, cluster_size, refcount_bits,
         # If the last cluster is smaller than cluster_size pad it with zeroes
         if len(cluster) < cluster_size:
             cluster += bytes(cluster_size - len(cluster))
+        if len(cluster_to_compare_with) < cluster_size:
+            cluster_to_compare_with += bytes(cluster_size -
+                                             len(cluster_to_compare_with))
         # If a cluster has different data from the cluster_to_compare_with then it
         # must be allocated in the output file and its L2 entry must be set
         if cluster != cluster_to_compare_with:
