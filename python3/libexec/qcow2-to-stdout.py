@@ -28,6 +28,7 @@ import json
 import argparse
 import math
 import os
+import stat
 import struct
 import sys
 
@@ -57,6 +58,62 @@ def bitmap_iterator(bitmap, length):
 
 def align_up(num, d):
     return d * math.ceil(num / d)
+
+
+def normalize_image_path(filename):
+    """
+    Instead of comparing filenames, normalize the image paths
+    """
+    try:
+        st = os.stat(filename)
+    except (OSError, ValueError):
+        return ("name", filename)
+    if stat.S_ISBLK(st.st_mode):
+        return ("blk", st.st_rdev)
+    return ("file", st.st_dev, st.st_ino)
+
+
+def find_changed_clusters(clusters, diff_clusters):
+    """
+    Takes two sorted lists of [first_cluster, last_cluster, location] and
+    returns them as lists of [first_cluster, last_cluster], without the
+    clusters that both images resolve to the same location in the chain.
+    """
+    inf = float("inf")
+    remaining = ([], [])
+
+    def keep(lst, first, last):
+        if lst and lst[-1][1] == first - 1:
+            lst[-1][1] = last
+        else:
+            lst.append([first, last])
+
+    i = j = 0
+    pos = 0
+    while True:
+        while i < len(clusters) and clusters[i][1] < pos:
+            i += 1
+        while j < len(diff_clusters) and diff_clusters[j][1] < pos:
+            j += 1
+        a = clusters[i] if i < len(clusters) else None
+        b = diff_clusters[j] if j < len(diff_clusters) else None
+        if a is None and b is None:
+            return remaining
+        a_start = max(a[0], pos) if a is not None else inf
+        b_start = max(b[0], pos) if b is not None else inf
+        first = min(a_start, b_start)
+        in_a = a_start == first
+        in_b = b_start == first
+        # The run ends where one of the two lists changes state
+        last = min(a[1] if in_a else a_start - 1,
+                   b[1] if in_b else b_start - 1)
+        shared = in_a and in_b and a[2] is not None and a[2] == b[2]
+        if not shared:
+            if in_a:
+                keep(remaining[0], first, last)
+            if in_b:
+                keep(remaining[1], first, last)
+        pos = last + 1
 
 
 def write_features(cluster, offset, data_file_name):
@@ -538,14 +595,42 @@ def main():
         map_json = json.load(map_f)
         info_json = json.load(info_f)
 
+        # With --backing-chain, qemu-img info returns the list of the images
+        # of the chain, starting from the image itself. The "depth" of the
+        # map entries is an index into that list.
+        chain = []
+        if isinstance(info_json, list):
+            chain_files = [img["filename"] for img in info_json]
+            chain = [normalize_image_path(filename) for filename in chain_files]
+            info_json = info_json[0]
+
         try:
             virt_size = info_json['virtual-size']
             cluster_size = info_json['cluster-size']
-            if cluster_size == args.cluster_size:
-                clusters = [ [int(el["start"] / cluster_size), int((el["start"] + el["length"]) / cluster_size) - 1] for el in map_json if el["data"] ]
-            else:
+            if cluster_size != args.cluster_size:
                 sys.exit(f"[Error] Cluster size in the files being compared are "
                          f"different: {info_json['cluster-size']} vs. {args.cluster_size}")
+            clusters = []
+            for el in map_json:
+                if not el["data"]:
+                    continue
+                start = el["start"]
+                start_cluster = start // cluster_size
+                end = start + el["length"]
+                end_cluster = (end // cluster_size) - 1
+
+                if args.diff_file_name:
+                    depth = el["depth"]
+                    if el["compressed"]:
+                        raise RuntimeError("Compressed clusters are not supported")
+                    location = None
+                    if (start % cluster_size == 0 and end % cluster_size == 0):
+                        location = chain[depth]
+
+                    clusters.append([start_cluster, end_cluster, location])
+                else:
+                    clusters.append([start_cluster, end_cluster])
+
             return virt_size, clusters
         except KeyError as e:
             raise RuntimeError(f'Incomplete JSON for the diff - missing value for {str(e)}') from e
@@ -555,6 +640,7 @@ def main():
         virtual_size, nonzero_clusters = parse_json_files(args.json_header_info, args.json_header_map)
     if args.json_header_diff_info and args.json_header_diff_map:
         diff_virtual_size, diff_nonzero_clusters = parse_json_files(args.json_header_diff_info, args.json_header_diff_map)
+        nonzero_clusters, diff_nonzero_clusters = find_changed_clusters(nonzero_clusters, diff_nonzero_clusters)
 
     if not os.path.exists(args.input_file):
         sys.exit(f"[Error] {args.input_file} does not exist.")

@@ -26,7 +26,12 @@ val parse_header : Unix.file_descr -> int * int list
 val parse_header_interval : Unix.file_descr -> int * (int * int) list
 
 module Qcow : sig
-  val read_header : string -> Unix.file_descr * Unix.file_descr
+  val read_header :
+    ?backing_chain:bool -> string -> Unix.file_descr * Unix.file_descr
+  (** [read_header ?backing_chain qcow_path] returns the output ends of
+        pipes from "qemu-img map" and "qemu-img info" (in that order).
+        If [backing_chain], then the output is a list of ImageInfo of all
+        the images in the chain, instead of a single ImageInfo. *)
 
   val parse_header : string -> int * int list
 

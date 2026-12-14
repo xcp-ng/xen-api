@@ -29,10 +29,14 @@ let send ?relative_to (progress_cb : int -> unit) (unix_fd : Unix.file_descr)
   let qcow_path = qcow_of_device path in
 
   (* If VDI is backed by QCOW, parse the header to determine nonzero clusters
-     to avoid reading all of the raw disk *)
-  let input_fds =
-    Result.map Vhd_qcow_parsing.Qcow.read_header qcow_path |> Result.to_option
+     to avoid reading all of the raw disk
+     When diffing, the tool also needs to know the files of the backing
+     chains, to allow it to determine unchanged clusters without reading
+     the data *)
+  let read_header =
+    Vhd_qcow_parsing.Qcow.read_header ~backing_chain:(Option.is_some relative_to)
   in
+  let input_fds = Result.map read_header qcow_path |> Result.to_option in
 
   (* TODO: If VHD headers are to be consulted as well, qcow2-to-stdout
      needs to properly account for cluster_bits. Currently QCOW2 export
@@ -47,9 +51,7 @@ let send ?relative_to (progress_cb : int -> unit) (unix_fd : Unix.file_descr)
     | None ->
         None
   in
-  let diff_fds =
-    Option.map Vhd_qcow_parsing.Qcow.read_header relative_to_qcow_path
-  in
+  let diff_fds = Option.map read_header relative_to_qcow_path in
 
   let map_fd_string = Uuidx.(to_string (make ())) in
   let info_fd_string = Uuidx.(to_string (make ())) in
