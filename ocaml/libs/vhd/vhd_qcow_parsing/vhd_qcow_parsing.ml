@@ -77,9 +77,10 @@ let parse_header_qemu_img (map_pipe_reader, info_pipe_reader) =
       |> List.filter_map (fun i ->
           let present = member "data" i |> to_bool in
           if present then
-            let start_cluster = (member "start" i |> to_int) / cluster_size in
+            let start = member "start" i |> to_int in
+            let start_cluster = start / cluster_size in
             let end_cluster =
-              start_cluster + ((member "length" i |> to_int) / cluster_size) - 1
+              (start + (member "length" i |> to_int) - 1) / cluster_size
             in
             Some (start_cluster, end_cluster)
           else

@@ -620,7 +620,7 @@ def main():
                 start = el["start"]
                 start_cluster = start // cluster_size
                 end = start + el["length"]
-                end_cluster = (end // cluster_size) - 1
+                end_cluster = (end - 1) // cluster_size
 
                 if args.diff_file_name:
                     depth = el["depth"]
