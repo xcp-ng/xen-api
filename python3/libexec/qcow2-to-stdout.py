@@ -540,13 +540,22 @@ def main():
 
         try:
             virt_size = info_json['virtual-size']
-            cluster_size = info_json['cluster-size']
-            if cluster_size == args.cluster_size:
-                clusters = [ [int(el["start"] / cluster_size), int((el["start"] + el["length"]) / cluster_size) - 1] for el in map_json if el["data"] ]
-            else:
-                sys.exit(f"[Error] Cluster size in the files being compared are "
-                         f"different: {info_json['cluster-size']} vs. {args.cluster_size}")
-            return virt_size, clusters
+            cluster_size = args.cluster_size
+            # The ranges reported by "qemu-img map" are not necessarily
+            # aligned to cluster_size: the input image can have a different
+            # cluster size, or use subclusters. Round them outwards so that
+            # every cluster containing data is allocated.
+            clusters = [[el["start"] // cluster_size,
+                         math.ceil((el["start"] + el["length"]) / cluster_size) - 1]
+                        for el in map_json if el["data"]]
+            # Merge the ranges that now overlap or touch
+            merged = []
+            for left, right in clusters:
+                if merged and left <= merged[-1][1] + 1:
+                    merged[-1][1] = max(merged[-1][1], right)
+                else:
+                    merged.append([left, right])
+            return virt_size, merged
         except KeyError as e:
             raise RuntimeError(f'Incomplete JSON for the diff - missing value for {str(e)}') from e
 
